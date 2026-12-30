@@ -130,6 +130,10 @@ export interface RawConfig {
    *  cadence alike. Gates ONLY the transcript — recall, git ingest, seeding and the memory
    *  tools keep working (that is `disabled`'s job). */
   retainSessions?: boolean;
+  /** Opt in to sending the original files to the same server as the conversation. */
+  codexAttachments?: boolean;
+  /** Codex renders PDFs as paths in prose. Only direct children of these directories qualify. */
+  codexPdfDirectories?: string[];
   /** Claude Code and Codex: write the session back through Hindsight's sessions API instead of one
    *  retain per turn (default true). Hindsight then saves the turns itself, several at a time, which
    *  cost ~80% fewer extraction + consolidation tokens than a retain per turn on a 20-turn chat
@@ -454,6 +458,8 @@ export interface Config {
   harness: string;
   disabled: boolean;
   retainSessions: boolean;
+  codexAttachments: boolean;
+  codexPdfDirectories: string[];
   sessionsApi: boolean;
   retainActions: boolean;
   skipOriginators: string[];
@@ -907,6 +913,10 @@ export function resolveConfig(raw: RawConfig = {}): Config {
     harness: raw.harness ?? "opencode",
     disabled: raw.disabled ?? false,
     retainSessions: raw.retainSessions ?? true, // write sessions back by default, every harness
+    codexAttachments: raw.codexAttachments === true,
+    codexPdfDirectories: Array.isArray(raw.codexPdfDirectories)
+      ? raw.codexPdfDirectories.filter((p): p is string => typeof p === "string")
+      : [],
     sessionsApi: raw.sessionsApi ?? true,
     retainActions: raw.retainActions !== false,
     manageBankConfig: raw.manageBankConfig ?? true,
@@ -1115,6 +1125,8 @@ const ENV_KEYS = {
   harness: "HINDSIGHT_HARNESS",
   disabled: "HINDSIGHT_DISABLED",
   retainSessions: "HINDSIGHT_RETAIN_SESSIONS",
+  codexAttachments: "HINDSIGHT_CODEX_ATTACHMENTS",
+  codexPdfDirectories: "HINDSIGHT_CODEX_PDF_DIRECTORIES",
   sessionsApi: "HINDSIGHT_SESSIONS_API",
   retainActions: "HINDSIGHT_RETAIN_ACTIONS",
   maxParallelRetains: "HINDSIGHT_MAX_PARALLEL_RETAINS",
@@ -1166,6 +1178,7 @@ const ENV_BOOLEANS = new Set<keyof RawConfig>([
   "requireGitRepo",
   "disabled",
   "retainSessions",
+  "codexAttachments",
   "showHookNotices",
   "sessionsApi",
   "retainActions",
@@ -1181,6 +1194,7 @@ const ENV_LISTS = new Set<keyof RawConfig>([
   "retainTags",
   "recallTags",
   "optInPaths",
+  "codexPdfDirectories",
   "sessionContext",
 ]);
 const ENV_NUMBERS = new Set<keyof RawConfig>([

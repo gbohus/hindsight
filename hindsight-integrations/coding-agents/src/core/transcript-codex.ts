@@ -43,6 +43,10 @@ interface ContentItem {
   text?: string;
 }
 interface Payload {
+  id?: unknown;
+  source?: unknown;
+  forked_from_id?: unknown;
+  thread_id?: unknown;
   type?: string;
   role?: string;
   content?: ContentItem[];
@@ -199,7 +203,15 @@ function toolItemTurn(
 /** Parse a Codex rollout JSONL into normalized markdown turns (text + tool calls/results).
  *  Drops developer/system + synthetic-startup + reasoning + injected memory + empty turns.
  *  Never throws on bad lines. */
-export function readCodexTranscript(path: string): TransportTurn[] {
+export function readCodexTranscript(
+  path: string,
+  attachments?: {
+    sessionId: string;
+    onTaskStart: () => void;
+    onPrompt: (text: string, timestamp: string) => void;
+  }
+): TransportTurn[] {
+  let ownSession = false;
   // One pass, keeping only the turns: holding every parsed record until the end kept all the tool
   // output we drop anyway, and a 2GB rollout ran the Stop hook out of heap (#6556). Two kinds of turn
   // depend on what the REST of the rollout holds, so they are kept tagged and settled at the end.
@@ -227,9 +239,30 @@ export function readCodexTranscript(path: string): TransportTurn[] {
     } catch {
       continue;
     }
+    if (attachments && line.type === "session_meta") {
+      const meta = line.payload;
+      // A fork or subagent can carry a copy of the parent's attachment references.
+      ownSession =
+        meta?.id === attachments.sessionId && !meta.forked_from_id && meta.source === "vscode";
+    }
+    if (ownSession && line.type === "event_msg" && line.payload?.type === "task_started")
+      attachments?.onTaskStart();
     if (isUserMessageEvent(line)) {
       userFromEvents = true;
-      push("user", contentText(line.payload?.item?.content), stampOf(line));
+      const content = line.payload?.item?.content;
+      // Only completed user input can authorize a file read. Never use the legacy
+      // response_item fallback, synthetic user text, or a tool's copy of a prompt.
+      const first = Array.isArray(content) ? content[0] : undefined;
+      if (
+        ownSession &&
+        (!line.payload?.thread_id || line.payload.thread_id === attachments?.sessionId) &&
+        first?.type === "text" &&
+        typeof first.text === "string" &&
+        typeof line.timestamp === "string" &&
+        Number.isFinite(Date.parse(line.timestamp))
+      )
+        attachments?.onPrompt(first.text, line.timestamp);
+      push("user", contentText(content), stampOf(line));
       continue;
     }
     if (isToolItemEvent(line)) {

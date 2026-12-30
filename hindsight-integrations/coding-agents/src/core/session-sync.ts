@@ -117,13 +117,14 @@ export function sessionsUnsupported(dir: string): boolean {
   return loadState(join(dir, "session.json")).unsupported;
 }
 
-async function lock(path: string, waitMs: number): Promise<boolean> {
+export async function lockSessionFile(path: string, waitMs: number): Promise<boolean> {
   const deadline = Date.now() + waitMs;
   for (;;) {
     try {
       closeSync(openSync(path, "wx"));
       return true;
-    } catch {
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") return false;
       try {
         if (Date.now() - statSync(path).mtimeMs > STALE_LOCK_MS) {
           rmSync(path, { force: true });
@@ -277,7 +278,7 @@ export async function syncSession(args: {
   mkdirSync(args.dir, { recursive: true });
   const lockFile = join(args.dir, "session.lock");
   const stateFile = join(args.dir, "session.json");
-  if (!(await lock(lockFile, LOCK_WAIT_MS))) return none;
+  if (!(await lockSessionFile(lockFile, LOCK_WAIT_MS))) return none;
   try {
     const state = loadState(stateFile);
     if (state.unsupported) return { ...none, unsupported: true };

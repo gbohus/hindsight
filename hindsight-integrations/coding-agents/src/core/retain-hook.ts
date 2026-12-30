@@ -14,6 +14,8 @@
  * in core/hook.ts.
  */
 import { existsSync } from "node:fs";
+import { attachmentHeadings, retainCodexAttachments } from "./codex-attachments";
+import { readCodexTranscript } from "./transcript-codex";
 import { deriveBankIdOrSkip } from "./bank";
 import { REQUEST_BUDGET_MS, retainLiveSession } from "./chat";
 import { applyBankConfig, loadConfig, usesSessionsApi } from "./config";
@@ -382,6 +384,59 @@ export async function runRetainHook(
   const bankId = resolved.bankId;
   if (cfg.disabled) return; // per-bank opt-out (banks.<id> override)
 
+  const replayReader = readTranscript;
+  const files: ReturnType<typeof attachmentHeadings> = [];
+  // Without a task boundary there is no safe way to distinguish history from new input.
+  let currentStart = Infinity;
+  if (spec.harness === "codex" && sessionId && cfg.retainSessions && cfg.codexAttachments) {
+    // Collect references on the usage reader's existing pass. Orphan replay and historical
+    // imports still use the plain transcript reader, with no permission to upload files.
+    readTranscript = (path) =>
+      readCodexTranscript(path, {
+        sessionId,
+        onTaskStart: () => {
+          currentStart = files.length;
+        },
+        onPrompt: (text, time) => {
+          for (const file of attachmentHeadings(text, time)) files.push(file);
+        },
+      });
+  }
+
+  const clientOptions = (): ClientOpts => ({
+    apiUrl: cfg.apiUrl,
+    apiToken: cfg.apiToken,
+    headers: cfg.apiHeaders,
+    headersProvider: commandHeaders(cfg.apiHeadersCommand),
+    bank: bankId,
+    maxParallelRetains: cfg.maxParallelRetains,
+    observationScopes: cfg.observationScopes,
+  });
+  const sessionStamp = () =>
+    buildRetainStamp(cfg, {
+      directory: cwd,
+      sessionRoot,
+      harness: spec.harness,
+      bankId,
+      sessionId: sessionId || "no-session",
+    });
+  const upload = async (stamp?: RetainStamp) => {
+    if (!files.length || !sessionId) return;
+    try {
+      await retainCodexAttachments({
+        files,
+        currentStart,
+        sessionId,
+        directories: cfg.codexPdfDirectories,
+        client: new HindsightClient(clientOptions()),
+        stamp: stamp ?? sessionStamp(),
+        deadline: hostDeadline,
+      });
+    } catch {
+      diag("codex", "attachment_failed", { session: sessionId });
+    }
+  };
+
   // With `sessionsApi` (default) or autoInject "thoughts", a harness whose transcript the plugin reads streams the
   // conversation into a Hindsight session (a server with sessions, core/session-sync.ts; one that answers 404
   // is marked unsupported and written back per turn): the end of the turn goes to the session, and
@@ -461,6 +516,7 @@ export async function runRetainHook(
         retryUntil: hostDeadline,
         bankId,
       });
+      await upload();
       return;
     }
   }
@@ -488,24 +544,10 @@ export async function runRetainHook(
     // Deliberately NOT gated on the result — retain proceeds either way, so an unreachable daemon
     // produces the same `retain_failed` diagnostic as an unreachable Cloud/self-hosted server.
     await ensureDaemon(cfg, spec.harness, { waitMs: DAEMON_WAIT_RETAIN_MS });
-    client = makeClient({
-      apiUrl: cfg.apiUrl,
-      apiToken: cfg.apiToken,
-      headers: cfg.apiHeaders,
-      headersProvider: commandHeaders(cfg.apiHeadersCommand),
-      bank: bankId,
-      maxParallelRetains: cfg.maxParallelRetains,
-      observationScopes: cfg.observationScopes,
-    });
+    client = makeClient(clientOptions());
   }
 
-  const stamp = buildRetainStamp(cfg, {
-    directory: cwd,
-    sessionRoot,
-    harness: spec.harness,
-    bankId,
-    sessionId: sessionId || "no-session",
-  });
+  const stamp = sessionStamp();
   await buildRetain({
     harness: spec.harness,
     sessionId: sessionId || "no-session",
@@ -523,6 +565,8 @@ export async function runRetainHook(
       : {}),
   });
 
+  if (client) await upload(stamp);
+
   // No client means this Stop saves nothing (write-back off, or a skipped originator), so it
   // deliberately starts no daemon just to retry other sessions' failed saves: the user's own next
   // Stop, which does save, runs that retry.
@@ -532,7 +576,7 @@ export async function runRetainHook(
       currentSessionId: sessionId || "no-session",
       cfg: baseCfg,
       makeClient,
-      readTranscript,
+      readTranscript: replayReader,
       originator: spec.originator,
       deadline: hostDeadline,
     });

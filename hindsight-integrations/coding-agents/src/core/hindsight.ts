@@ -669,7 +669,7 @@ export class HindsightClient {
    * not.
    *
    * On a 401 or 403 the credential and the command headers are re-resolved and the request
-   * replayed ONCE if either changed (its body is already a string, so replay is exact). Neither
+   * replayed ONCE if either changed (both string and FormData bodies can be sent again). Neither
    * status means the server did anything, so replaying is side-effect free even for retain. The
    * retry shares the caller's `signal`, deliberately: one deadline still bounds the whole call.
    *
@@ -716,6 +716,10 @@ export class HindsightClient {
           const name = k.toLowerCase();
           if (
             (crossOrigin && CROSS_ORIGIN_DROPPED.has(name)) ||
+            // Fetch supplies the multipart boundary, including on an auth retry.
+            (name === "content-type" &&
+              typeof FormData !== "undefined" &&
+              body instanceof FormData) ||
             (bodyDropped && BODY_HEADERS.has(name))
           )
             delete headers[k];
@@ -846,6 +850,38 @@ export class HindsightClient {
         `${method} ${url.split("?")[0]} -> ${r.status} ${await r.text()}${this.authHint(r.status)}`
       );
     return r;
+  }
+
+  /** File retention always queues conversion. Only a real operation id acknowledges the upload. */
+  async retainFile(
+    file: Blob,
+    filename: string,
+    entry: {
+      document_id: string;
+      context: string;
+      metadata: Record<string, string>;
+      tags: string[];
+      timestamp: string;
+    },
+    timeoutMs: number
+  ): Promise<string> {
+    const body = new FormData();
+    body.append("files", file, filename);
+    body.append("request", JSON.stringify({ files_metadata: [entry] }));
+    const response = await this.fetchWithAuth(
+      this.bankUrl("/files/retain"),
+      { method: "POST", body, signal: AbortSignal.timeout(timeoutMs) },
+      timeoutMs
+    );
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`file retain failed (${response.status})`);
+    }
+    const result = (await response.json()) as { operation_ids?: unknown };
+    const ids = result?.operation_ids;
+    if (!Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== "string" || !ids[0].trim())
+      throw new Error("file retain returned no operation id");
+    return ids[0];
   }
 
   /** Retain one memory. ALWAYS async: enqueue extraction server-side and collect its op-id for
