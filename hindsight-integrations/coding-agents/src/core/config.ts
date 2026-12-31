@@ -132,7 +132,9 @@ export interface RawConfig {
   retainSessions?: boolean;
   /** Opt in to sending the original files to the same server as the conversation. */
   codexAttachments?: boolean;
-  /** Codex renders PDFs as paths in prose. Only direct children of these directories qualify. */
+  /** Trust Desktop's PDF attachment headings from any directory for matching user turns. */
+  codexPdfAnyDirectory?: boolean;
+  /** Otherwise only direct children of these directories qualify. */
   codexPdfDirectories?: string[];
   /** Claude Code and Codex: write the session back through Hindsight's sessions API instead of one
    *  retain per turn (default true). Hindsight then saves the turns itself, several at a time, which
@@ -459,6 +461,7 @@ export interface Config {
   disabled: boolean;
   retainSessions: boolean;
   codexAttachments: boolean;
+  codexPdfAnyDirectory: boolean;
   codexPdfDirectories: string[];
   sessionsApi: boolean;
   retainActions: boolean;
@@ -914,6 +917,7 @@ export function resolveConfig(raw: RawConfig = {}): Config {
     disabled: raw.disabled ?? false,
     retainSessions: raw.retainSessions ?? true, // write sessions back by default, every harness
     codexAttachments: raw.codexAttachments === true,
+    codexPdfAnyDirectory: raw.codexPdfAnyDirectory === true,
     codexPdfDirectories: Array.isArray(raw.codexPdfDirectories)
       ? raw.codexPdfDirectories.filter((p): p is string => typeof p === "string")
       : [],
@@ -1126,6 +1130,7 @@ const ENV_KEYS = {
   disabled: "HINDSIGHT_DISABLED",
   retainSessions: "HINDSIGHT_RETAIN_SESSIONS",
   codexAttachments: "HINDSIGHT_CODEX_ATTACHMENTS",
+  codexPdfAnyDirectory: "HINDSIGHT_CODEX_PDF_ANY_DIRECTORY",
   codexPdfDirectories: "HINDSIGHT_CODEX_PDF_DIRECTORIES",
   sessionsApi: "HINDSIGHT_SESSIONS_API",
   retainActions: "HINDSIGHT_RETAIN_ACTIONS",
@@ -1179,6 +1184,7 @@ const ENV_BOOLEANS = new Set<keyof RawConfig>([
   "disabled",
   "retainSessions",
   "codexAttachments",
+  "codexPdfAnyDirectory",
   "showHookNotices",
   "sessionsApi",
   "retainActions",

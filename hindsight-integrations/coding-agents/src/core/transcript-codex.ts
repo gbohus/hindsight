@@ -45,6 +45,8 @@ interface ContentItem {
 interface Payload {
   id?: unknown;
   source?: unknown;
+  originator?: unknown;
+  turn_id?: unknown;
   forked_from_id?: unknown;
   thread_id?: unknown;
   type?: string;
@@ -208,10 +210,12 @@ export function readCodexTranscript(
   attachments?: {
     sessionId: string;
     onTaskStart: () => void;
-    onPrompt: (text: string, timestamp: string) => void;
+    onPrompt: (text: string, timestamp: string, desktopTurn: boolean) => void;
   }
 ): TransportTurn[] {
   let ownSession = false;
+  let desktop = false;
+  let turnId: string | undefined;
   // One pass, keeping only the turns: holding every parsed record until the end kept all the tool
   // output we drop anyway, and a 2GB rollout ran the Stop hook out of heap (#6556). Two kinds of turn
   // depend on what the REST of the rollout holds, so they are kept tagged and settled at the end.
@@ -241,12 +245,16 @@ export function readCodexTranscript(
     }
     if (attachments && line.type === "session_meta") {
       const meta = line.payload;
+      desktop = meta?.originator === "Codex Desktop";
+      turnId = undefined;
       // A fork or subagent can carry a copy of the parent's attachment references.
       ownSession =
         meta?.id === attachments.sessionId && !meta.forked_from_id && meta.source === "vscode";
     }
-    if (ownSession && line.type === "event_msg" && line.payload?.type === "task_started")
+    if (ownSession && line.type === "event_msg" && line.payload?.type === "task_started") {
+      turnId = typeof line.payload.turn_id === "string" ? line.payload.turn_id : undefined;
       attachments?.onTaskStart();
+    }
     if (isUserMessageEvent(line)) {
       userFromEvents = true;
       const content = line.payload?.item?.content;
@@ -260,8 +268,16 @@ export function readCodexTranscript(
         typeof first.text === "string" &&
         typeof line.timestamp === "string" &&
         Number.isFinite(Date.parse(line.timestamp))
-      )
-        attachments?.onPrompt(first.text, line.timestamp);
+      ) {
+        // Folder-independent reads require explicit Desktop provenance. Older events without
+        // turn IDs still support registered pastes and files in approved directories.
+        const desktopTurn =
+          desktop &&
+          !!turnId &&
+          line.payload?.turn_id === turnId &&
+          line.payload.thread_id === attachments?.sessionId;
+        attachments?.onPrompt(first.text, line.timestamp, desktopTurn);
+      }
       push("user", contentText(content), stampOf(line));
       continue;
     }

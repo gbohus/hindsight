@@ -397,8 +397,9 @@ export async function runRetainHook(
         onTaskStart: () => {
           currentStart = files.length;
         },
-        onPrompt: (text, time) => {
-          for (const file of attachmentHeadings(text, time)) files.push(file);
+        onPrompt: (text, time, desktopTurn) => {
+          const anyDirectory = cfg.codexPdfAnyDirectory && desktopTurn;
+          for (const file of attachmentHeadings(text, time, anyDirectory)) files.push(file);
         },
       });
   }

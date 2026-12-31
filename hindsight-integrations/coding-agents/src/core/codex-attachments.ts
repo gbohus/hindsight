@@ -1,5 +1,5 @@
-/** Codex Desktop puts attachment headings in the user's text. A heading alone must never
- * authorize reading a path: require a registered paste or a directory approved for PDFs. */
+/** Codex Desktop puts attachment headings in the user's text. Require a registered paste
+ * or explicit PDF permission. Desktop has no separate manifest for PDFs. */
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -31,11 +31,16 @@ interface Attachment {
   path: string;
   timestamp: string;
   pdf: boolean;
+  anyDirectory?: boolean;
   preview?: string;
 }
 
 /** Parse only the leading Desktop envelope, never a reference inside the request itself. */
-export function attachmentHeadings(text: string, timestamp: string): Attachment[] {
+export function attachmentHeadings(
+  text: string,
+  timestamp: string,
+  anyDirectory = false
+): Attachment[] {
   if (!/^(?:\r?\n)?# Files /.test(text)) return [];
   const blocks = text.trimStart().replaceAll("\r\n", "\n").split("\n\n");
   const files: Attachment[] = [];
@@ -45,7 +50,7 @@ export function attachmentHeadings(text: string, timestamp: string): Attachment[
     while (blocks[i]?.startsWith("## ") && !blocks[i].startsWith("## My request:")) {
       const match = /^## (.+?\.pdf): (.+)$/i.exec(blocks[i++]);
       if (match && basename(match[2]) === match[1])
-        files.push({ path: match[2], timestamp, pdf: true });
+        files.push({ path: match[2], timestamp, pdf: true, anyDirectory });
     }
     if (blocks[i++] !== WARNING) return [];
   }
@@ -108,13 +113,18 @@ function registeredPaste(path: string, preview?: string): boolean {
 }
 
 function readAttachment(
-  { path, pdf, timestamp, preview }: Attachment,
+  { path, pdf, timestamp, preview, anyDirectory }: Attachment,
   directories: string[]
 ): Blob | undefined {
   if (!isAbsolute(path) || resolve(path) !== path || /[\x00-\x1f]/.test(path)) return;
   if (pdf) {
-    // No implicit workspace access, recursion, or symlinked directories.
-    if (!directories.some((dir) => isAbsolute(dir) && resolve(dir) === dirname(path))) return;
+    // Never probe a network share or device path supplied in a message.
+    if (process.platform === "win32" && !/^[a-z]:\\/i.test(path)) return;
+    if (
+      !anyDirectory &&
+      !directories.some((dir) => isAbsolute(dir) && resolve(dir) === dirname(path))
+    )
+      return;
   } else if (!registeredPaste(path, preview)) return;
   if (realpathSync(path) !== path) return;
   const before = lstatSync(path);
